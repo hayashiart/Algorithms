@@ -14,19 +14,21 @@ def tsp_brute_force(dist):
 
     # Special cases for n==1 and n==2
     if n == 1:
-        return 0, [0]
+        return 0, [0], 1
     if n == 2:
-        return dist[0][1] + dist[1][0], [0, 1]
+        return dist[0][1] + dist[1][0], [0, 1], 1
 
     best_cost = float('inf')   # start with "no answer yet"
     best_tour = None
+    nodes = 0                  # counts how many times we enter explore()
 
     visited = [False] * n      # which cities we already put in the path
     visited[0] = True          # we start at city 0, we consider it visited
     path = [0]                 # current partial tour, currently just the city0 is in the path
 
     def explore(cost_so_far):
-        nonlocal best_cost, best_tour #to change the values of best_cost and best_tour that are already created
+        nonlocal best_cost, best_tour, nodes #to change the values of variables that are already created
+        nodes += 1
 
         # -- Base case: all cities are in the path -> tour is complete --
         if len(path) == n:
@@ -47,7 +49,7 @@ def tsp_brute_force(dist):
                 visited[nxt] = False       # Makes that city available again.
 
     explore(0)
-    return best_cost, best_tour
+    return best_cost, best_tour, nodes
 
 
 # ------------------------------------------------------------
@@ -62,14 +64,14 @@ if __name__ == "__main__":
         [15, 35, 0, 30],
         [20, 25, 30, 0],
     ]
-    cost, tour = tsp_brute_force(d4)
-    print("Test 1 -> cost:", cost, "tour:", tour)
+    cost, tour, nodes = tsp_brute_force(d4)
+    print("Test 1 -> cost:", cost, "tour:", tour, "nodes:", nodes)
     assert cost == 80
 
     # Test 2: 2 cities with DIFFERENT costs each way. Best = 5+6 = 11.
     d2 = [[0, 5], [6, 0]]
-    cost, tour = tsp_brute_force(d2)
-    print("Test 2 -> cost:", cost, "tour:", tour)
+    cost, tour, nodes = tsp_brute_force(d2)
+    print("Test 2 -> cost:", cost, "tour:", tour, "nodes:", nodes)
     assert cost == 11
 
     # Test 3: course 7-city matrix from Chapter 8.5. Best = 126.
@@ -84,11 +86,11 @@ if __name__ == "__main__":
         [44, 26, 33, 27, 84, 39, INF],
     ]
     t0 = time.time()
-    cost, tour = tsp_brute_force(course)
+    cost, tour, nodes = tsp_brute_force(course)
     dt = time.time() - t0
     print("Test 3 -> cost:", cost, "tour (1-based):",
           [c + 1 for c in tour] + [1],
-          "time:", round(dt * 1000, 2), "ms")
+          "nodes:", nodes, "time:", round(dt * 1000, 2), "ms")
     assert cost == 126
 
     print("All tests passed.")

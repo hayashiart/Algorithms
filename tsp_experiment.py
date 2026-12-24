@@ -1,18 +1,23 @@
 """
-TSP experiment: compare brute force vs branch-and-bound as |V| grows from 5 to 15.
+TSP experiment: compare brute force and branch and bound for 5 <= |V| <= 15.
+
+For each size, several random graphs are generated and the results are averaged.
 """
 
-import time
 import random
-import signal
+import time
 import matplotlib.pyplot as plt
-import math
+
+from tsp_bruteforce import tsp_brute_force
+from tsp_branch_bound_course import tsp_branch_and_bound
+
+SIZES = list(range(5, 16))     # 5, 6, ..., 15
+GRAPHS_PER_SIZE = 10           # number of graphs for each size
+MAX_BRUTE_FORCE = 11           # brute force is too slow above this size
 
 
-# ------------------------------------------------------------------
-# Graph generator
-# ------------------------------------------------------------------
 def random_directed_graph(n, seed=None, lo=1, hi=100):
+    """Complete directed graph: one random cost for each ordered pair of cities."""
     rng = random.Random(seed)
     d = [[0] * n for _ in range(n)]
     for i in range(n):
@@ -22,185 +27,94 @@ def random_directed_graph(n, seed=None, lo=1, hi=100):
     return d
 
 
-# ------------------------------------------------------------------
-# Timeout mechanism
-# ------------------------------------------------------------------
-class Timeout(Exception):
-    pass
+def measure(algo, dist):
+    """Run one algorithm on one graph. Returns (cost, nodes, time in ms)."""
+    start = time.perf_counter()
+    cost, tour, nodes = algo(dist)
+    end = time.perf_counter()
+    return cost, nodes, (end - start) * 1000
 
 
-def _alarm(signum, frame):
-    raise Timeout()
+def average(values):
+    return sum(values) / len(values)
 
 
-def run_algorithm(algo, dist, timeout_s=60):
-    """Run algo(dist), return (result, elapsed, status)."""
-    signal.signal(signal.SIGALRM, _alarm)
-    signal.alarm(timeout_s)
-    try:
-        t0 = time.perf_counter()
-        result = algo(dist)
-        dt = time.perf_counter() - t0
-        signal.alarm(0)
-        return result, dt, "ok"
-    except Timeout:
-        signal.alarm(0)
-        return None, None, "timeout"
+def median(values):
+    """The value in the middle once the list is sorted."""
+    ordered = sorted(values)
+    middle = len(ordered) // 2
+    if len(ordered) % 2 == 1:
+        return ordered[middle]
+    return (ordered[middle - 1] + ordered[middle]) / 2
 
 
-# ------------------------------------------------------------------
-# Algorithm 1: brute force (with node counter)
-# ------------------------------------------------------------------
-def tsp_brute_force(dist):
-    n = len(dist)
-    if n == 1:
-        return 0, [0], 1
-    if n == 2:
-        return dist[0][1] + dist[1][0], [0, 1], 1
-
-    best_cost = float('inf')
-    best_tour = None
-    nodes = 0
-
-    visited = [False] * n
-    visited[0] = True
-    path = [0]
-
-    def explore(cost_so_far):
-        nonlocal best_cost, best_tour, nodes
-        nodes += 1
-
-        if len(path) == n:
-            total = cost_so_far + dist[path[-1]][0]
-            if total < best_cost:
-                best_cost = total
-                best_tour = path.copy()
-            return
-
-        current = path[-1]
-        for nxt in range(n):
-            if not visited[nxt]:
-                visited[nxt] = True
-                path.append(nxt)
-                explore(cost_so_far + dist[current][nxt])
-                path.pop()
-                visited[nxt] = False
-
-    explore(0)
-    return best_cost, best_tour, nodes
-
-
-# ------------------------------------------------------------------
-# Algorithm 2: branch and bound (with node counter)
-# ------------------------------------------------------------------
-def tsp_branch_and_bound(dist):
-    n = len(dist)
-    min_out = [min(dist[u][v] for v in range(n) if v != u) for u in range(n)]
-
-    best_cost = float('inf')
-    best_tour = None
-    nodes = 0
-
-    visited = [False] * n
-    visited[0] = True
-    path = [0]
-
-    def explore(cost_so_far):
-        nonlocal best_cost, best_tour, nodes
-        nodes += 1
-
-        if len(path) == n:
-            total = cost_so_far + dist[path[-1]][0]
-            if total < best_cost:
-                best_cost = total
-                best_tour = path.copy()
-            return
-
-        current = path[-1]
-        children = [v for v in range(n) if not visited[v]]
-        children.sort(key=lambda v: dist[current][v])
-
-        for nxt in children:
-            new_cost = cost_so_far + dist[current][nxt]
-            lb = new_cost + sum(min_out[u] for u in range(n)
-                                if not visited[u] and u != nxt)
-            if lb >= best_cost:
-                continue
-
-            visited[nxt] = True
-            path.append(nxt)
-            explore(new_cost)
-            path.pop()
-            visited[nxt] = False
-
-    explore(0)
-    return best_cost, best_tour, nodes
-
-
-# ------------------------------------------------------------------
-# Run experiment
-# ------------------------------------------------------------------
 if __name__ == "__main__":
-    sizes = list(range(5, 16))
-    timeout_bf = 30     # seconds per instance for brute force
-    timeout_bnb = 30    # seconds per instance for B&B
+    # One value per size, used for the charts
+    bf_sizes, bf_avg_times, bf_avg_nodes = [], [], []
+    bb_avg_times, bb_avg_nodes = [], []
 
-    print("=" * 90)
-    print("Experiment: brute force vs branch-and-bound on random directed graphs")
-    print("=" * 90)
-    print(f"{'n':>3} | {'BF nodes':>12} | {'BF time (s)':>12} | {'BF cost':>8} | {'BF status':>8} "
-          f"| {'BnB nodes':>12} | {'BnB time (s)':>12} | {'BnB cost':>8} | {'BnB status':>9}")
-    print("-" * 115)
+    print(f"Average over {GRAPHS_PER_SIZE} graphs per size (times in ms)")
+    print(f"{'n':>3} | {'BF nodes':>10} | {'BF time':>10} | {'BB nodes':>8} | "
+          f"{'BB time':>8} | {'BB median':>9} | {'BB min':>7} | {'BB max':>7} | {'speed-up':>8}")
+    print("-" * 94)
 
-    results = []
-    for n in sizes:
-        graph = random_directed_graph(n, seed=1000 + n)
+    for n in SIZES:
+        bf_times, bf_nodes = [], []      # one value per graph
+        bb_times, bb_nodes = [], []
 
-        bf_result, bf_time, bf_status = run_algorithm(tsp_brute_force, graph, timeout_bf)
-        bnb_result, bnb_time, bnb_status = run_algorithm(tsp_branch_and_bound, graph, timeout_bnb)
+        for k in range(GRAPHS_PER_SIZE):
+            graph = random_directed_graph(n, seed=100 * n + k)
 
-        bf_nodes = bf_result[2] if bf_result else None
-        bf_cost = bf_result[0] if bf_result else None
-        bnb_nodes = bnb_result[2] if bnb_result else None
-        bnb_cost = bnb_result[0] if bnb_result else None
+            bb_cost, nodes, ms = measure(tsp_branch_and_bound, graph)
+            bb_times.append(ms)
+            bb_nodes.append(nodes)
 
-        print(f"{n:>3} | {str(bf_nodes):>12} | "
-              f"{(f'{bf_time:.4f}' if bf_time else 'N/A'):>12} | "
-              f"{str(bf_cost):>8} | {bf_status:>8} | "
-              f"{str(bnb_nodes):>12} | "
-              f"{(f'{bnb_time:.4f}' if bnb_time else 'N/A'):>12} | "
-              f"{str(bnb_cost):>8} | {bnb_status:>9}")
+            if n <= MAX_BRUTE_FORCE:
+                bf_cost, nodes, ms = measure(tsp_brute_force, graph)
+                bf_times.append(ms)
+                bf_nodes.append(nodes)
+                assert bf_cost == bb_cost, f"different costs for n={n}, graph {k}"
 
-        results.append({
-            "n": n,
-            "bf_nodes": bf_nodes, "bf_time": bf_time, "bf_status": bf_status,
-            "bnb_nodes": bnb_nodes, "bnb_time": bnb_time, "bnb_status": bnb_status,
-        })
+        bb_avg_times.append(average(bb_times))
+        bb_avg_nodes.append(average(bb_nodes))
 
-        # Sanity check: if both finished, they must agree on the optimum
-        if bf_status == "ok" and bnb_status == "ok":
-            assert bf_result[0] == bnb_result[0], f"cost mismatch at n={n}"
+        bf_text = f"{'-':>10} | {'-':>10}"
+        speed_text = "-"
+        if n <= MAX_BRUTE_FORCE:
+            bf_sizes.append(n)
+            bf_avg_times.append(average(bf_times))
+            bf_avg_nodes.append(average(bf_nodes))
+            bf_text = f"{average(bf_nodes):>10.0f} | {average(bf_times):>10.3f}"
+            speed_text = f"{average(bf_times) / average(bb_times):.1f}"
 
-    # ---- Line chart ----
-    ns_ok_bf = [r["n"] for r in results if r["bf_status"] == "ok"]
-    times_bf = [r["bf_time"] for r in results if r["bf_status"] == "ok"]
-    ns_ok_bnb = [r["n"] for r in results if r["bnb_status"] == "ok"]
-    times_bnb = [r["bnb_time"] for r in results if r["bnb_status"] == "ok"]
+        print(f"{n:>3} | {bf_text} | {average(bb_nodes):>8.1f} | {average(bb_times):>8.3f} | "
+              f"{median(bb_times):>9.3f} | {min(bb_times):>7.3f} | {max(bb_times):>7.3f} | {speed_text:>8}")
 
-    plt.figure(figsize=(9, 6))
-    if times_bf:
-        plt.plot(ns_ok_bf, times_bf, "o-", label="Brute force (O(n!))")
-    if times_bnb:
-        plt.plot(ns_ok_bnb, times_bnb, "s-", label="Branch-and-bound")
+    # ---- Two charts side by side: time and nodes ----
+    plt.figure(figsize=(13, 5.5))
+
+    plt.subplot(1, 2, 1)
+    plt.plot(bf_sizes, bf_avg_times, "o-", label="Brute force")
+    plt.plot(SIZES, bb_avg_times, "s-", label="Branch and bound")
     plt.yscale("log")
     plt.xlabel("Number of vertices |V|")
-    plt.ylabel("Running time (seconds, log scale)")
-    plt.title("TSP: Brute force vs Branch-and-bound")
-    plt.grid(True, which="both", linestyle="--", alpha=0.5)
+    plt.ylabel("Average running time (ms, log scale)")
+    plt.title("Running time")
+    plt.grid(True, linestyle="--", alpha=0.5)
     plt.legend()
+
+    plt.subplot(1, 2, 2)
+    plt.plot(bf_sizes, bf_avg_nodes, "o-", label="Brute force")
+    plt.plot(SIZES, bb_avg_nodes, "s-", label="Branch and bound")
+    plt.yscale("log")
+    plt.xlabel("Number of vertices |V|")
+    plt.ylabel("Average number of nodes (log scale)")
+    plt.title("Nodes visited")
+    plt.grid(True, linestyle="--", alpha=0.5)
+    plt.legend()
+
+    plt.suptitle(f"TSP: brute force vs branch and bound ({GRAPHS_PER_SIZE} graphs per size)")
     plt.tight_layout()
     plt.savefig("tsp_comparison.png", dpi=150)
-    plt.show()
-
-    print()
     print("Chart saved to tsp_comparison.png")
+    plt.show()
